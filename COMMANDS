@@ -1,0 +1,362 @@
+amarantin command reference
+===========================
+
+Overview
+--------
+Repository operating notes for agents and contributors.
+
+Purpose
+-------
+This repo is a small C++17 / ROOT project for building persistent ROOT-based
+sample containers and derived dataset / event-list artifacts.
+
+Primary code paths
+------------------
+io/              Core I/O library
+ana/             Analysis-side helpers and event-list construction
+syst/            Systematics cache construction
+plot/            Plotting library
+app/             Command-line tools
+tools/           Helper scripts
+samples-dag.mk   Higher-level sample workflow
+datasets.mk      Sample-list declarations consumed by samples-dag.mk
+
+Primary executables
+-------------------
+  * build/bin/mk_sample
+  * build/bin/mk_dataset
+  * build/bin/mk_eventlist
+  * build/bin/mk_dist
+  * build/bin/mk_cov
+
+Optional executable when configured with `AMARANTIN_BUILD_COLLIE_EXPORT=ON`
+  * build/bin/mk_collie
+
+Canonical build path
+--------------------
+Treat CMake as the source of truth. Prefer out-of-source builds.
+
+  cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+  cmake --build build --parallel
+
+Additional scratch build trees
+------------------------------
+Keep extra local build trees under the hidden `.build/` parent instead of
+spilling `build-*` and `cmake-build-*` directories into the repo root.
+
+  tools/configure-build host
+  cmake --build .build/host --parallel
+
+Environment setup
+-----------------
+GPVM / Fermilab container
+  source ./.container.sh
+  source ./.setup.sh
+
+Docker
+  docker build -t amarantin-dev .
+  docker run --rm -it -v "$PWD":/work -w /work amarantin-dev bash
+
+Core build commands
+-------------------
+Configure
+  cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+Build everything
+  cmake --build build --parallel
+
+Run post-build checks from `build/`
+  ctest --output-on-failure
+
+Run post-build checks from the repo root
+  cmake --build build --target check
+
+Notes:
+  If `test.root` exists in the source tree at configure time, or if CMake is
+  configured with `-DAMARANTIN_TEST_ROOT_FIXTURE=/path/to/test.root`, the
+  checks also run a fixture smoke that feeds it through `mk_sample`,
+  `mk_dataset`, `mk_eventlist`, `mk_dist`, and `mk_cov`, then
+  verifies `Snapshot`, row-wise plotting, `EfficiencyPlot`, and the analyzer
+  inspection macros on those real outputs.
+
+Build selected targets
+  cmake --build build --target IO
+  cmake --build build --target Ana
+  cmake --build build --target Syst
+  cmake --build build --target Plot
+  cmake --build build --target mk_sample
+  cmake --build build --target mk_dataset
+  cmake --build build --target mk_eventlist
+  cmake --build build --target mk_dist
+  cmake --build build --target mk_cov
+  cmake --build build --target mk_collie  # optional enabled build
+
+Sample workflow
+---------------
+Generate all sample lists from `datasets.mk`
+  make -f samples-dag.mk samples-lists
+
+Build all sample ROOT files from `datasets.mk`
+  make -f samples-dag.mk samples
+
+Render the richer sample catalog into generated make/manifest files
+  bash tools/render-sample-catalog.sh
+
+Build all sample ROOT files from the generated sample catalog
+  make -f samples-dag.mk DATASETS_FILE=cards/generated/datasets.mk samples
+
+Build all logical dataset ROOT files from the generated sample catalog
+  make -f samples-dag.mk DATASETS_FILE=cards/generated/datasets.mk datasets
+
+Print all managed sample outputs
+  make -f samples-dag.mk print-samples
+
+Print all managed dataset outputs
+  make -f samples-dag.mk DATASETS_FILE=cards/generated/datasets.mk print-datasets
+
+Remove generated sample ROOT files and sample lists
+  make -f samples-dag.mk samples-clean
+
+Generate one sample list directly
+  tools/mklist.sh --dir /path/to/input --pat "nu_selection.root,nu_selection_data.root" --out samplelists/example.list
+  tools/mklist.sh --list samplelists/existing.list --out samplelists/example.list
+  tools/mklist.sh --samdef nl_run1_fhc_detvar_sce_goodruns --out samplelists/run1_fhc/beam-sce.list
+
+Build one logical sample ROOT file from an explicit shard manifest
+  build/bin/mk_sample \
+    --sample beam \
+    --manifest beam.sample.manifest \
+    output.root overlay nominal numi fhc
+
+Manifest row format
+  shard sample-list-path
+
+Build one legacy single-list sample ROOT file directly
+  build/bin/mk_sample output.root input.list data nominal numi fhc
+
+Dataset workflow
+----------------
+Build one persistent DatasetIO file directly in the legacy keyed mode
+  build/bin/mk_dataset output.dataset.root context sample-key=sample.root
+
+Build a DatasetIO file and stamp sample definitions
+  build/bin/mk_dataset --defs sample.defs output.dataset.root run1-numi-fhc beam-s0=build/samples/run1/beam-s0.root
+
+Build one logical DatasetIO file from an explicit scope plus manifest
+  build/bin/mk_dataset \
+    --defs cards/generated/run1_fhc.sample.defs \
+    --campaign run1_fhc_v08_00_00_82 \
+    --run run1 \
+    --beam numi \
+    --polarity fhc \
+    --manifest cards/generated/run1_fhc.dataset.manifest \
+    build/datasets/run1_fhc.root
+
+Dataset manifest row format
+  sample sample-root-path
+
+The plain text `sample.defs` format is:
+  key variation nominal tag role defname [campaign]
+
+Use `-` for an empty field.
+
+Event-list workflow
+-------------------
+Build one persistent EventListIO file directly
+  build/bin/mk_eventlist output.eventlist.root input.dataset.root
+
+Build one persistent EventListIO file with explicit tree names and selection
+  build/bin/mk_eventlist --event-tree EventSelectionFilter --subrun-tree SubRun --selection "selected != 0" output.eventlist.root input.dataset.root
+
+Distribution workflow
+---------------------
+Build one DistributionIO cache file directly from an EventListIO input
+  build/bin/mk_dist \
+    --selection "__pass_muon__" \
+    --detvars beam-s0-sce,beam-s0-wiremodx \
+    --fine-nbins 400 \
+    --genie \
+    --genie-knobs \
+    output.dists.root \
+    output.eventlist.root \
+    beam-s0 \
+    topological_score \
+    50 0 1
+
+Build one canonical two-lane systematics cache:
+  detector variations from alternate samples plus reweighting families from the
+  nominal sample
+  build/bin/mk_dist \
+    --selection "__pass_muon__" \
+    --detvars beam-s0-sce,beam-s0-wiremodx \
+    --fine-nbins 400 \
+    --genie \
+    --genie-knobs \
+    --flux \
+    --reint \
+    --retain-universes \
+    build/dists/run1-numi-fhc.root \
+    build/eventlists/run1-numi-fhc.root \
+    beam-s0 \
+    topological_score \
+    50 0 1
+
+Notes:
+  `mk_eventlist` resolves `__w_norm__` from the embedded DatasetIO run/subrun
+  normalization surface, `__w_cv__` from the central-value event-weight
+  branches, and persists `__w__ = __w_norm__ * __w_cv__` plus `__w2__`.
+  `mk_dist` is the preferred one-request DistributionIO cache builder.
+  `--detvars` drives the detector lane from alternate EventListIO samples.
+  `--genie`, `--flux`, and `--reint` drive the reweighting
+  lane from branches on the nominal sample.
+  `--genie-knobs` enables the optional paired `weightsGenieUp` /
+  `weightsGenieDn` source-shift lane when those branches are present.
+  `--retain-universes` keeps the exact multisim rows needed to preserve
+  correlations across processes and channels in `mk_collie` or stacked
+  `mk_cov` exports.
+  The logical flux family prefers `weightsPPFX` and falls back to
+  `weightsFlux`.
+  `--no-overwrite` keeps existing matching cache entries instead of
+  rebuilding them.
+
+Export one cached spectrum as an SBNFit-style fractional covariance ROOT file
+  build/bin/mk_cov \
+    --matrix-name frac_covariance \
+    build/dists/run1-numi-fhc.root \
+    beam-s0 \
+    build/exports/beam-s0.frac_cov.root
+
+Notes:
+  `mk_cov` exports one cached `DistributionIO::Spectrum` at a time.
+  It writes a ROOT matrix named `frac_covariance` by default for SBNFit-style
+  consumers, plus `abs_covariance`, component covariance matrices when
+  available, and a nominal histogram.
+  When present, the exported components now include the optional
+  `genie_knobs` covariance lane as well as detector and multisim families.
+
+Export one stacked multi-process SBNFit-style covariance from a manifest
+  cat > stack.export.manifest <<'EOF'
+  signal signal
+  beam_bkg beam-bkg
+  dirt dirt
+  EOF
+  build/bin/mk_cov \
+    --manifest stack.export.manifest \
+    --matrix-name frac_covariance \
+    build/dists/run1-numi-fhc.root \
+    build/exports/stacked.frac_cov.root
+
+Stack export manifest row format
+  label sample-key [cache-key]
+
+Stacked export contract:
+  detector and `genie_knobs` components correlate across rows only by shared
+  persisted source labels.
+  `genie`, `flux`, and `reint` correlate across rows only when retained
+  universes survive on every contributing row with matching family branch name
+  and universe count.
+  If that exact family contract is unavailable, `mk_cov` rejects the
+  stacked export instead of guessing a block-diagonal merge.
+
+Focused smoke for the stacked export contract
+  tools/systematics-sbnfit-export-smoke.sh
+
+Downstream fit boundary
+-----------------------
+`amarantin` no longer ships a native fit executable.
+
+The repository-owned downstream handoff surfaces are:
+  * cached `DistributionIO` requests built by `mk_dist`
+  * covariance exports built by `mk_cov`
+  * native channel files built by the optional `mk_collie`
+
+Build native inputs from one reviewed model manifest:
+
+  build/bin/mk_collie \
+    --manifest model.collie.manifest \
+    build/dists/measurement.root \
+    build/collie/measurement
+
+Manifest rows are:
+
+  process channel process data|signal|background sample-key cache-key
+  rate channel process nuisance down-fraction up-fraction gaussian|lognormal
+
+The output directory contains one native ROOT file per channel and an
+`inputs.list`. Validate and fit those files with the sibling checkout:
+
+  ~/programs/collie/build/bin/collie validate --strict \
+    --input-list build/collie/measurement/inputs.list
+  ~/programs/collie/build/bin/collie fit \
+    --output build/collie/measurement.fit.root \
+    --input-list build/collie/measurement/inputs.list
+
+Macro runner
+------------
+Run one ROOT macro through the common wrapper
+  bash tools/run-macro inspect_weights build/eventlists/run1.root beam-s0
+  bash tools/run-macro inspect_cutflow build/eventlists/run1.root beam-s0
+  bash tools/run-macro inspect_categories build/eventlists/run1.root beam-s0
+  bash tools/run-macro plot_event_display build/eventlists/run1.root beam-s0 0 U detector
+  bash tools/run-macro plot_efficiency build/eventlists/run1.root topological_score "selected != 0" "__pass_muon__" 50 0 1 beam-s0
+  bash tools/run-macro inspect_dist output.dists.root beam-s0
+  bash tools/run-macro inspect_systematics output.dists.root beam-s0
+  bash tools/run-macro inspect_covariance build/exports/beam-s0.frac_cov.root
+
+Notes
+-----
+`tools/run-macro`
+  Uses simple literal inference with optional prefixes instead of scraping the
+  macro signature at runtime. Use `s:<text>` when a string value would
+  otherwise look numeric.
+  The most useful inspection entrypoints are now:
+    `inspect_weights`
+    `inspect_cutflow`
+    `inspect_categories`
+    `inspect_systematics`
+    `inspect_covariance`
+
+`mk_sample`
+  Accepts an optional `--run-db PATH`. If omitted, it checks
+  `AMARANTIN_RUN_DB` and otherwise falls back to:
+    /exp/uboone/data/uboonebeam/beamdb/run.db
+  The native logical-sample form is:
+    `--sample NAME --manifest SAMPLE.manifest output.root ...`
+  The older positional `output.root input.list ...` form is still available as
+  a transitional bridge. If you still need a file containing many list paths,
+  pass it as `@path`.
+
+`samples-dag.mk`
+  Uses `build/bin/mk_sample` as its canonical producer and records small stamp
+  files to avoid rebuilding unchanged sample outputs. It now also accepts
+  generated logical-sample manifests through `logical_samples.<dataset>`,
+  `sample_manifest.<dataset>.<logical>`, and
+  `sample_artifacts.<dataset>.<logical>`.
+  Per-artifact list generation still uses generated variables such as
+  `sample_source_kind.<dataset>.<artifact>`,
+  `sample_source_ref.<dataset>.<artifact>`,
+  `sample_origin.<dataset>.<logical>` and
+  `sample_variation.<dataset>.<logical>`.
+
+`mk_dataset --defs`
+  Is the preferred place to stamp workflow metadata like `nominal`, `tag`,
+  `role`, `defname`, and `campaign`.
+
+`mk_dataset --manifest`
+  In the native scope mode, consumes already-logical sample roots and rejects
+  duplicate sample rows. The older repeated-key merge behavior remains
+  available only through the legacy context-string path.
+
+`mk_dist`, `mk_cov`
+  Are the preferred scripted cache / export entrypoints.
+  Downstream fits are assumed to run from `~/programs/collie`.
+  Older helper macros such as `cache_systematics.C` may remain useful for ad
+  hoc ROOT sessions, but they are no longer the documented workflow.
+
+Generated `cards/generated/datasets.mk`
+  Also carries `dataset_defs.<dataset>`, `dataset_manifest.<dataset>`,
+  `dataset_run.<dataset>`, `dataset_beam.<dataset>`,
+  `dataset_polarity.<dataset>`, optional `dataset_campaign.<dataset>`, and one
+  `sample_manifest.<dataset>.<logical>` entry per logical sample so
+  `make -f samples-dag.mk ... samples` builds logical `SampleIO` roots directly
+  and `... datasets` assembles logical datasets from those roots.

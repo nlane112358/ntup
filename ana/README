@@ -1,0 +1,83 @@
+Ana
+===
+
+Overview
+--------
+ana/ contains build-time analysis transforms and small workflow helpers.
+It reads DatasetIO, writes EventListIO, and provides selection / snapshot
+support around that path.
+
+The main flow is:
+
+  DatasetIO
+      |
+      v
+  ana::build_event_list(...)
+      |
+      v
+  EventListIO
+
+More concretely:
+
+  EventListBuild   --builds--> one EventListIO from one DatasetIO
+  SampleDef        --stamps--> workflow-facing metadata onto DatasetIO::Sample
+  snapshot         --exports-> selected EventListIO content to flat ROOT trees
+  cuts             --defines-> named selection expressions used by build-time code
+  event_category   --classifies-> selected-event category integers for selected events
+
+Public surface
+--------------
+EventListBuild.hh
+  Defines ana::BuildConfig and ana::build_event_list(...), the main
+  DatasetIO -> EventListIO translation entry point. It resolves event-level
+  `__w_norm__`, `__w_cv__`, `__w__`, and `__w2__` from the embedded
+  DatasetIO run/subrun normalization surface plus the event-tree CV weights.
+  Before chaining, it validates that every input ROOT file has matching event
+  and subrun branch names and persisted types; schema drift is a hard error.
+  Branch bindings and event-tree reads are checked while filling selected
+  output, so incompatible types or ROOT read failures cannot yield partial data.
+
+SampleDef.hh
+  Defines ana::SampleDef plus read_sample_defs(...) and
+  apply_sample_defs(...), used by mk_dataset to stamp workflow metadata.
+
+SignalDefinition.hh
+  Defines the canonical measurement truth contract used during event-list
+  construction and persisted in EventListIO metadata. It also owns the
+  canonical analysis-specific sample-selection rule that refines the base
+  EventList selection for origins such as `overlay` and the broad all-strange
+  sample family (`signal`, with `strange` accepted as the preferred alias).
+
+Snapshot.hh
+  Defines snapshot::Spec plus snapshot::sample(...) and
+  snapshot::merged(...), used for exporting selected columns to simpler ROOT
+  trees for downstream training or inspection.
+
+Snapshot replacements use a serialized staged copy. A completed ROOT file is
+published only after every requested tree has been written and closed; failed
+replacements preserve the previous output. The adjacent empty `.lock` sidecar
+is intentionally retained and does not indicate an active writer.
+
+Local helper headers
+--------------------
+Cuts.hh
+  Named preset selections and expression builders used during event-list
+  construction.
+
+EventCategory.hh
+  Selected-event category helpers used after the measurement-signal predicate
+  has already been resolved.
+
+Boundary notes
+--------------
+ana/ is not persistence and it is not systematics.
+Keep file-format ownership in io/, systematic calculations in syst/, and
+rendering in plot/.
+
+The intended ana/ responsibility is:
+
+  DatasetIO metadata + chained trees
+      ->
+  selection / derived columns / resolved event weights / optional snapshots
+      ->
+  EventListIO

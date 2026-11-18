@@ -1,0 +1,833 @@
+amarantin usage
+===============
+
+Overview
+--------
+
+amarantin builds persistent ROOT sample containers from text lists of input
+ROOT files.
+
+The usual workflow is:
+
+  1. Build the software
+  2. Generate one or more sample list files
+  3. Run mk_sample to create persistent sample ROOT files
+  4. Optionally assemble multiple persistent samples into one DatasetIO file
+  5. Build persistent EventListIO files from DatasetIO using event-tree selections
+  6. Optionally run mk_dist to create cached DistributionIO requests
+  7. Optionally export an SBNFit-style covariance matrix with mk_cov
+  8. Optionally export native `~/programs/collie` channels with mk_collie
+  9. Run downstream validation, fits, or limits from `~/programs/collie`
+  10. Optionally drive many sample builds through samples-dag.mk
+
+Basic build workflow
+--------------------
+
+Configure and build:
+
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+    cmake --build build --parallel
+
+If you need multiple local build trees, keep the extras under the hidden
+`.build/` parent:
+
+    tools/configure-build host
+    cmake --build .build/host --parallel
+
+The main executable will be:
+
+    build/bin/mk_sample
+
+Basic mk_sample usage
+---------------------
+
+General form:
+
+    build/bin/mk_sample [--run-db PATH] --sample sample-key --manifest sample.manifest output.root [origin] [variation] [beam] [polarity]
+
+Legacy transitional form:
+
+    build/bin/mk_sample [--run-db PATH] output.root input.list [origin] [variation] [beam] [polarity]
+
+Example:
+
+    build/bin/mk_sample \
+      --sample beam \
+      --manifest cards/generated/run1_fhc.beam.sample.manifest \
+      build/samples/run1_fhc/beam.root \
+      overlay nominal numi fhc
+
+Sample manifest rows are:
+
+    shard sample-list-path
+
+For example:
+
+    beam-s0 samplelists/numi_fhc_run1/beam-s0.list
+    beam-s1 samplelists/numi_fhc_run1/beam-s1.list
+
+If --run-db is not given, SampleIO uses:
+
+  * AMARANTIN_RUN_DB, if it is set
+  * otherwise /exp/uboone/data/uboonebeam/beamdb/run.db
+
+Basic mk_dataset usage
+----------------------
+
+General form:
+
+    build/bin/mk_dataset [--defs sample.defs] [--campaign name] --run run --beam beam --polarity polarity --manifest dataset.manifest output.root
+
+Legacy transitional form:
+
+    build/bin/mk_dataset [--defs sample.defs] [--manifest dataset.manifest] output.root context sample-key=sample.root [sample-key=sample.root ...]
+
+Example:
+
+    build/bin/mk_dataset \
+      --defs cards/generated/run1_fhc.sample.defs \
+      --campaign run1_fhc_v08_00_00_82 \
+      --run run1 \
+      --beam numi \
+      --polarity fhc \
+      --manifest cards/generated/run1_fhc.dataset.manifest \
+      build/datasets/run1_fhc.root
+
+The mk_dataset program reads one or more persistent SampleIO ROOT files and
+writes a persistent DatasetIO ROOT file containing keyed samples.
+
+In the native scope mode, the manifest must list already-logical sample ROOT
+files and each sample row must be unique.
+
+If --defs is supplied, mk_dataset also stamps workflow-facing sample metadata
+from a plain text sample definition file onto each keyed sample. This metadata is then
+available later in EventListIO and systematics cache building.
+
+A plain text dataset manifest is one row per logical sample:
+
+    sample sample.root
+
+Example:
+
+    beam build/samples/run1_fhc/beam.root
+    dirt build/samples/run1_fhc/dirt.root
+    ext build/samples/run1_fhc/ext.root
+    signal build/samples/run1_fhc/signal.root
+
+The older context-string path still supports repeated keyed inputs and also
+accepts `key=path` rows in `--manifest`.
+
+The plain text format is:
+
+    key variation nominal tag role defname [campaign]
+
+Use `-` for an empty field. Example:
+
+    beam nominal - beam beam numi_overlay_run1_fhc run1_fhc
+    beam-sce detector beam sce beam nl_run1_fhc_detvar_sce_goodruns run1_fhc
+
+Basic mk_eventlist usage
+------------------------
+
+General form:
+
+    build/bin/mk_eventlist [--preset name | --selection expr] [--event-tree name] [--subrun-tree name] output.root dataset.root
+
+Example:
+
+    build/bin/mk_eventlist \
+      --event-tree EventSelectionFilter \
+      --subrun-tree SubRun \
+      --selection "selected != 0" \
+      build/eventlists/run1-numi-fhc.root \
+      build/datasets/run1-numi-fhc.root
+
+The mk_eventlist program reads a persistent DatasetIO file, chains the
+underlying per-sample job ROOT files, applies a TTreeFormula selection, and
+writes a persistent EventListIO file with one selected-event tree per sample.
+For non-data samples it resolves `__w_norm__` from the embedded DatasetIO
+run/subrun normalization table using the event-tree `run` and `subRun`
+branches, resolves `__w_cv__` from the central-value physics weights, and
+persists `__w__ = __w_norm__ * __w_cv__` plus `__w2__`.
+
+Basic mk_cov usage
+-------------------------
+
+General form:
+
+    build/bin/mk_cov [--cache-key <key>] [--matrix-name <name>] [--nominal-name <name>] input.dists.root sample-key output.root
+
+or:
+
+    build/bin/mk_cov [--manifest <export.manifest>] [--matrix-name <name>] [--nominal-name <name>] input.dists.root output.root
+
+Example:
+
+    build/bin/mk_cov \
+      --matrix-name frac_covariance \
+      build/dists/run1-numi-fhc.root \
+      beam-s0 \
+      build/exports/beam-s0.frac_cov.root
+
+Stacked example:
+
+    cat > stack.export.manifest <<'EOF'
+    signal signal
+    beam_bkg beam-bkg
+    dirt dirt
+    EOF
+    build/bin/mk_cov \
+      --manifest stack.export.manifest \
+      --matrix-name frac_covariance \
+      build/dists/run1-numi-fhc.root \
+      build/exports/stacked.frac_cov.root
+
+The mk_cov program reads one cached `DistributionIO::Spectrum`,
+reconstructs the available systematic absolute covariance components
+(`detector`, optional `genie_knobs`, `genie`, `flux`, `reint`), derives
+fractional covariance from the cached nominal prediction, and writes a ROOT
+file containing:
+
+  * a fractional covariance matrix named `frac_covariance` by default
+  * an absolute covariance matrix named `abs_covariance`
+  * component covariance matrices when available
+  * a nominal histogram named `nominal_prediction` by default
+
+This export is intentionally one cached spectrum at a time. It is a thin
+boundary-format adapter for SBNFit-style consumers, not a replacement for the
+canonical covariance-first cache stored in `DistributionIO`.
+
+In stacked manifest mode, each row is:
+
+    label sample-key [cache-key]
+
+The output also includes a `stack_manifest` tree recording row order,
+sample/cache selection, and bin offsets in the concatenated vector.
+
+The stacked correlation contract is strict:
+
+  * `detector` and `genie_knobs` correlate across rows only by shared
+    persisted source labels
+  * `genie`, `flux`, and `reint` correlate across rows only when retained
+     universes survive on every contributing row with matching family branch
+     name and universe count
+  * if that exact family contract is unavailable, `mk_cov` rejects the
+     stacked export instead of guessing a block-diagonal merge
+
+Macro inspection helpers
+------------------------
+
+Run one ROOT macro through the shared wrapper:
+
+    bash tools/run-macro inspect_weights build/eventlists/run1.root beam-s0
+    bash tools/run-macro inspect_cutflow build/eventlists/run1.root beam-s0
+    bash tools/run-macro inspect_categories build/eventlists/run1.root beam-s0
+    bash tools/run-macro inspect_systematics output.dists.root beam-s0
+    bash tools/run-macro inspect_covariance build/exports/beam-s0.frac_cov.root
+
+These macros are read-only summaries over persisted surfaces:
+
+  * `inspect_weights` checks `__w_norm__`, `__w_cv__`, `__w__`, and `__w2__`
+  * `inspect_cutflow` prints stage-by-stage selected yields from `EventListIO`
+  * `inspect_categories` prints persisted event-category yields
+  * `inspect_systematics` prints detector / knob / family payload summaries
+  * `inspect_covariance` prints exported matrix dimensions and diagonal summary
+
+Macro inspection helpers
+------------------------
+
+Run one ROOT macro through the shared wrapper:
+
+    bash tools/run-macro inspect_weights build/eventlists/run1.root beam-s0
+    bash tools/run-macro inspect_cutflow build/eventlists/run1.root beam-s0
+    bash tools/run-macro inspect_categories build/eventlists/run1.root beam-s0
+    bash tools/run-macro inspect_systematics output.dists.root beam-s0
+    bash tools/run-macro inspect_covariance build/exports/beam-s0.frac_cov.root
+
+These macros are read-only summaries over persisted surfaces:
+
+  * `inspect_weights` checks `__w_norm__`, `__w_cv__`, `__w__`, and `__w2__`
+  * `inspect_cutflow` prints stage-by-stage selected yields from `EventListIO`
+  * `inspect_categories` prints persisted event-category yields
+  * `inspect_systematics` prints detector / knob / family payload summaries
+  * `inspect_covariance` prints exported matrix dimensions and diagonal summary
+
+Creating a sample list
+----------------------
+
+Use tools/mklist.sh to write a sorted sample list from either:
+
+  * a directory scan
+  * an existing list file
+  * a SAM definition
+
+Example:
+
+    tools/mklist.sh \
+      --dir /pnfs/uboone/scratch/users/nlane/ntuples/v08_00_00_82/numi_fhc_run1/beam/s0/out \
+      --pat "nu_selection.root,nu_selection_data.root" \
+      --out samplelists/numi_fhc_run1/beam-s0.list
+
+The output file is a plain text list, for example:
+
+    /pnfs/uboone/.../file001/nu_selection.root
+    /pnfs/uboone/.../file002/nu_selection.root
+    /pnfs/uboone/.../file003/nu_selection.root
+
+Detector-variation example from a SAM definition:
+
+    tools/mklist.sh \
+      --samdef nl_run1_fhc_detvar_sce_goodruns \
+      --out samplelists/numi_fhc_run1/beam-sce.list
+
+Building a single sample by hand
+--------------------------------
+
+Once a list exists, build a sample ROOT file directly:
+
+    build/bin/mk_sample \
+      --sample beam \
+      --manifest cards/generated/run1_fhc.beam.sample.manifest \
+      build/samples/run1_fhc/beam.root \
+      overlay nominal numi fhc
+
+Reading the arguments from left to right:
+
+  * logical sample key
+  * sample manifest path
+  * output ROOT file path
+  * sample origin
+  * variation
+  * beam
+  * polarity
+
+The older single-list form still works:
+
+    build/bin/mk_sample \
+      build/samples/run1/beam-s0.root \
+      samplelists/numi_fhc_run1/beam-s0.list \
+      overlay nominal numi fhc
+
+If you still have a file containing many list paths, pass that bridge input as
+`@path` in the legacy form.
+
+Building a persistent dataset by hand
+-------------------------------------
+
+Once one or more sample ROOT files already exist, build a DatasetIO file:
+
+    build/bin/mk_dataset \
+      --defs cards/generated/run1_fhc.sample.defs \
+      --campaign run1_fhc_v08_00_00_82 \
+      --run run1 \
+      --beam numi \
+      --polarity fhc \
+      --manifest cards/generated/run1_fhc.dataset.manifest \
+      build/datasets/run1_fhc.root
+
+Reading the arguments from left to right:
+
+  * optional sample definition file
+  * optional campaign scope
+  * dataset run scope
+  * dataset beam scope
+  * dataset polarity scope
+  * dataset manifest path
+  * output dataset ROOT file path
+
+The manifest rows are:
+
+  * logical sample key
+  * logical sample ROOT path
+
+The older keyed context-string path still works as a compatibility bridge:
+
+    build/bin/mk_dataset \
+      build/datasets/run1-numi-fhc.root \
+      run1-numi-fhc \
+      beam-s0=build/samples/run1/beam-s0.root \
+      beam-s1=build/samples/run1/beam-s1.root
+
+In that compatibility path, the key is the persistent sample name inside the
+DatasetIO container and repeated keys are merged.
+
+Building a persistent event list by hand
+----------------------------------------
+
+Once a DatasetIO file already exists, build a persistent EventListIO file:
+
+    build/bin/mk_eventlist \
+      --event-tree EventSelectionFilter \
+      --subrun-tree SubRun \
+      --selection "selected != 0" \
+      build/eventlists/run1-numi-fhc.root \
+      build/datasets/run1-numi-fhc.root
+
+Key flags are:
+
+  * `--event-tree` for the source event tree name
+  * `--subrun-tree` for the source subrun tree name
+  * `--selection` for the TTreeFormula selection expression
+
+The current implementation writes:
+
+    meta/
+    samples/<sample-key>/meta/
+    samples/<sample-key>/events/selected
+    samples/<sample-key>/subruns/SubRun
+
+Building a systematics cache by hand
+------------------------------------
+
+The preferred cache builder is `mk_dist`, which reads an existing
+`EventListIO` file and writes one `DistributionIO` request.
+
+Canonical form:
+
+    build/bin/mk_dist \
+      [--selection <expr>] \
+      [--detvars <csv>] \
+      [--fine-nbins <n>] \
+      [--genie] \
+      [--genie-knobs] \
+      [--flux] \
+      [--reint] \
+      [--retain-universes] \
+      [--no-overwrite] \
+      output.dists.root \
+      input.eventlist.root \
+      <sample-key> \
+      <branch-expr> \
+      <nbins> <xmin> <xmax>
+
+Representative detector-plus-reweighting example:
+
+    build/bin/mk_dist \
+      --selection "__pass_muon__" \
+      --detvars beam-s0-sce,beam-s0-wiremodx \
+      --fine-nbins 400 \
+      --genie \
+      --genie-knobs \
+      --flux \
+      --reint \
+      build/dists/run1-numi-fhc.root \
+      build/eventlists/run1-numi-fhc.root \
+      beam-s0 \
+      topological_score \
+      50 0 1
+
+Reading the cache inputs from left to right:
+
+  * `--selection` applies the cache-time selection expression
+  * `--detvars` names detector-variation samples in the event list
+  * `--fine-nbins` chooses the finer on-disk cache binning
+  * `--genie`, `--flux`, and `--reint` enable the
+    reweighting families on the nominal sample
+  * `--genie-knobs` enables the optional paired-source lane from
+    `weightsGenieUp` / `weightsGenieDn`
+  * `--retain-universes` persists exact multisim rows for correlated
+    multi-process exports
+  * `output.dists.root` is the `DistributionIO` file to update
+  * `input.eventlist.root` is the persisted selected-row input
+  * `<sample-key> <branch-expr> <nbins> <xmin> <xmax>` names the nominal
+    sample and histogram request
+  * `--no-overwrite` preserves existing matching cache entries
+
+Concurrent updates to the same output are serialized through an adjacent
+`output.dists.root.lock` sidecar. The empty sidecar is intentionally retained
+and does not by itself indicate that an updater is active.
+
+Conceptually this builds two systematic lanes and merges them in one
+`DistributionIO` payload:
+
+  * detector lane: alternate `EventListIO` samples listed in `--detvars`
+  * reweighting lane: alternate weight branches on the nominal sample selected
+    by `--genie`, `--flux`, and `--reint`
+  * the logical flux family prefers `weightsPPFX` and falls back to
+    `weightsFlux`
+  * the optional GENIE knob lane keeps paired `weightsGenieUp` /
+    `weightsGenieDn` shifts separate from the GENIE multisim family
+
+Downstream `collie` handoff
+---------------------------
+
+`amarantin` no longer ships a native fit executable.
+
+Once a cached `DistributionIO` file exists, the repository-owned downstream
+handoff surfaces are:
+
+  * the cached `DistributionIO` entries themselves
+  * optional covariance exports written by `mk_cov`
+  * native Collie channel sets written by optional `mk_collie`
+
+Configure the exporter against an installed sibling checkout as described in
+`INSTALL`. Build caches with `--retain-universes` whenever a multisim family
+appears on more than one process or channel. Then describe the complete model:
+
+    cat > measurement.collie.manifest <<'EOF'
+    process run1_fhc_sr observed data data_sr fit
+    process run1_fhc_sr measurement_signal signal signal_sr fit
+    process run1_fhc_sr other_strange_background background strange_bkg_sr fit
+    process run1_fhc_cr observed data data_cr fit
+    process run1_fhc_cr measurement_signal signal signal_cr fit
+    process run1_fhc_cr other_strange_background background strange_bkg_cr fit
+    rate run1_fhc_sr measurement_signal flux_norm 0.05 0.05 lognormal
+    rate run1_fhc_cr measurement_signal flux_norm 0.05 0.05 lognormal
+    EOF
+
+    build/bin/mk_collie \
+      --manifest measurement.collie.manifest \
+      build/dists/measurement.root \
+      build/collie/measurement
+
+Each channel must contain exactly one data process, one consistently named
+signal process, and at least one background. Shared nuisance names encode
+correlations. `mk_collie` derives joint multisim modes, adds local per-bin
+MC-stat nuisances, reloads every native file, and publishes the directory only
+after validation succeeds. The destination must not already exist.
+
+Run the downstream workflow from the sibling checkout:
+
+    ~/programs/collie/build/bin/collie validate --strict \
+      --input-list build/collie/measurement/inputs.list
+    ~/programs/collie/build/bin/collie fit \
+      --output build/collie/measurement.fit.root \
+      --input-list build/collie/measurement/inputs.list
+
+`amarantin` stops at native input construction. Collie owns fit execution,
+limits, diagnostics, and result interpretation.
+
+Common metadata values
+----------------------
+
+Origin values:
+
+  * data
+  * external
+  * overlay
+  * dirt
+  * signal
+
+Variation values:
+
+  * nominal
+  * detector
+
+Beam values:
+
+  * numi
+  * bnb
+
+Polarity values:
+
+  * fhc
+  * rhc
+
+For NuMI samples, polarity should be explicit. For BNB samples, polarity is
+not meaningful and is typically left as unknown internally.
+
+Driving many samples with samples-dag.mk
+----------------------------------------
+
+The repository includes a simple make-based orchestration layer for sample
+list generation and sample ROOT production:
+
+    datasets.mk
+    samples-dag.mk
+
+For richer multi-run / multi-variation handling, there is also a flat catalog
+workflow under:
+
+    cards/datasets.tsv
+    cards/catalog.tsv
+    tools/render-sample-catalog.sh
+
+The idea is to treat generated sample ROOT files as persistent build
+artifacts.
+
+Minimal datasets.mk example
+---------------------------
+
+The existing file declares datasets and logical samples:
+
+    user := nlane
+    release := v08_00_00_82
+    pat := nu_selection.root,nu_selection_data.root
+
+    datasets := run1
+
+    root := /pnfs/uboone/scratch/users/$(user)/ntuples/$(release)
+
+    name.run1 := numi_fhc_run1
+    base.run1 := $(root)/$(name.run1)
+    out.run1 := samplelists/$(name.run1)
+
+    samples.run1 := \
+        beam-s0:beam/s0/out
+
+With that configuration, the generated artifacts are:
+
+    samplelists/numi_fhc_run1/beam-s0.list
+    build/samples/run1/beam-s0.root
+    build/samples/run1/beam-s0.root.stamp
+
+Those sample ROOT files can then be assembled into a persistent DatasetIO file
+with mk_dataset.
+
+Catalog-driven sample workflow
+------------------------------
+
+Render the checked-in flat catalog into generated make and dataset files:
+
+    bash tools/render-sample-catalog.sh
+
+This produces:
+
+    cards/generated/datasets.mk
+    cards/generated/run1_fhc.beam.sample.manifest
+    cards/generated/run1_fhc.sample.defs
+    cards/generated/run1_fhc.dataset.manifest
+
+The generated `datasets.mk` keeps shard-level `.list` generation and also
+declares one logical-sample manifest plus one logical `SampleIO` output per
+downstream sample key.
+
+Each generated `*.sample.manifest` records explicit shard membership:
+
+    beam-s0 samplelists/numi_fhc_run1/beam-s0.list
+    beam-s1 samplelists/numi_fhc_run1/beam-s1.list
+
+The generated dataset manifest then maps logical keys to already-logical sample
+ROOT files such as `beam.root`, `dirt.root`, `ext.root`, `signal.root`, and
+detector siblings such as `beam-sce.root`.
+
+Running the sample DAG
+----------------------
+
+Build all declared sample lists:
+
+    make -f samples-dag.mk samples-lists
+
+Build all declared sample ROOT files:
+
+    make -f samples-dag.mk samples
+
+Build all declared sample ROOT files from the generated catalog:
+
+    make -f samples-dag.mk DATASETS_FILE=cards/generated/datasets.mk samples
+
+Build all declared logical dataset ROOT files from the generated catalog:
+
+    make -f samples-dag.mk DATASETS_FILE=cards/generated/datasets.mk datasets
+
+Print the sample outputs that would be managed:
+
+    make -f samples-dag.mk print-samples
+
+Print the stamp files:
+
+    make -f samples-dag.mk print-sample-stamps
+
+Remove generated sample outputs and sample lists:
+
+    make -f samples-dag.mk samples-clean
+
+Typical dataset workflow
+------------------------
+
+When shard-level artifacts should merge into logical keys:
+
+    bash tools/render-sample-catalog.sh
+
+    make -f samples-dag.mk DATASETS_FILE=cards/generated/datasets.mk samples
+
+    make -f samples-dag.mk DATASETS_FILE=cards/generated/datasets.mk datasets
+
+This keeps shard-level `SampleIO` files in the build layer, but exposes
+artifact `.list` files in the build layer and writes one logical `SampleIO`
+ROOT file per downstream sample key before dataset assembly. Downstream
+EventListIO, systematics, plotting, and fitting code then see stable logical
+sample keys directly.
+
+Typical event-list workflow
+---------------------------
+
+After a DatasetIO file exists, produce a persistent selected-event container:
+
+    build/bin/mk_eventlist \
+      --event-tree EventSelectionFilter \
+      --subrun-tree SubRun \
+      --selection "selected != 0" \
+      build/eventlists/run1-numi-fhc.root \
+      build/datasets/run1-numi-fhc.root
+
+This keeps DatasetIO as the persistent sample-grouping layer and writes an
+EventListIO file that can be loaded in ROOT macros for plotting and printed
+summaries.
+
+Typical cache workflow
+----------------------
+
+After an EventListIO file exists, produce one cached `DistributionIO` request:
+
+    build/bin/mk_dist \
+      --selection "__pass_muon__" \
+      --detvars beam-s0-sce,beam-s0-wiremodx \
+      --fine-nbins 400 \
+      --genie \
+      --flux \
+      --reint \
+      build/dists/run1-numi-fhc.root \
+      build/eventlists/run1-numi-fhc.root \
+      beam-s0 \
+      topological_score \
+      50 0 1
+
+Typical downstream fit handoff
+------------------------------
+
+After a `DistributionIO` cache already exists, use `mk_collie` for native
+Collie channel files or `mk_cov` for an SBNFit-style covariance view. Do not
+treat those formats as interchangeable.
+
+Typical debug macro workflow
+----------------------------
+
+After an `EventListIO` or `DistributionIO` file exists, use the common macro
+wrapper for quick inspection:
+
+    bash tools/run-macro inspect_weights build/eventlists/run1-numi-fhc.root
+    bash tools/run-macro inspect_dist build/dists/run1-numi-fhc.root beam-s0
+    bash tools/run-macro inspect_systematics build/dists/run1-numi-fhc.root beam-s0 muon_region
+
+`inspect_weights` summarises the persisted `__w_norm__`, `__w_cv__`, `__w__`,
+and `__w2__` branches per sample so weight-surface problems are visible
+without hand-writing a ROOT session.
+
+`inspect_systematics` summarises the cached detector, GENIE knob, and
+multisim-family payloads on one `DistributionIO::Spectrum`.
+
+How the stamp files work
+------------------------
+
+Each generated sample ROOT file has a sibling stamp file:
+
+    build/samples/run1/beam-s0.root.stamp
+
+The stamp file is plain text and records the effective inputs used to decide
+whether the sample must be rebuilt.
+
+Example:
+
+    manifest_sha256=...
+    list_sha256[samplelists/numi_fhc_run1/beam-s0.list]=...
+    list_sha256[samplelists/numi_fhc_run1/beam-s1.list]=...
+    mk_sample_sha256=...
+    origin=overlay
+    variation=nominal
+    beam=numi
+    polarity=fhc
+    run_db=
+    dataset=run1_fhc
+    sample=beam
+    manifest=cards/generated/run1_fhc.beam.sample.manifest
+
+In the legacy single-list path, the stamp instead records the source kind /
+source ref / source base that produced that one list file.
+
+If the current computed stamp matches the existing one, samples-dag.mk keeps
+the existing .root file and does not rerun mk_sample.
+
+This means that changing only one sample list, or changing the mk_sample
+binary, only forces regeneration of the affected sample outputs.
+
+Using a non-default run database
+--------------------------------
+
+At the command line:
+
+    build/bin/mk_sample \
+      --run-db /path/to/run.db \
+      --sample beam \
+      --manifest cards/generated/run1_fhc.beam.sample.manifest \
+      build/samples/run1_fhc/beam.root \
+      overlay nominal numi fhc
+
+With samples-dag.mk:
+
+    make -f samples-dag.mk RUN_DB_PATH=/path/to/run.db samples
+
+GPVM workflow
+-------------
+
+Typical sequence:
+
+    source ./.container.sh
+    source ./.setup.sh
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+    cmake --build build --parallel
+    make -f samples-dag.mk samples
+
+Docker workflow
+---------------
+
+Build the image:
+
+    docker build -t amarantin-dev .
+
+Run the repository in the container:
+
+    docker run --rm -it -v "$PWD":/work -w /work amarantin-dev
+
+Then build and run:
+
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+    cmake --build build --parallel
+    bash tools/render-sample-catalog.sh
+    make -f samples-dag.mk DATASETS_FILE=cards/generated/datasets.mk samples
+    make -f samples-dag.mk DATASETS_FILE=cards/generated/datasets.mk datasets
+    build/bin/mk_eventlist \
+      --event-tree EventSelectionFilter \
+      --subrun-tree SubRun \
+      --selection "selected != 0" \
+      build/eventlists/run1-numi-fhc.root \
+      build/datasets/run1-numi-fhc.root
+    build/bin/mk_dist \
+      --selection "__pass_muon__" \
+      --detvars beam-s0-sce,beam-s0-wiremodx \
+      --fine-nbins 400 \
+      --genie \
+      --flux \
+      --reint \
+      build/dists/run1-numi-fhc.root \
+      build/eventlists/run1-numi-fhc.root \
+      beam-s0 \
+      topological_score \
+      50 0 1
+    build/bin/mk_cov \
+      --matrix-name frac_covariance \
+      build/dists/run1-numi-fhc.root \
+      beam-s0 \
+      build/exports/beam-s0.frac_cov.root
+
+Troubleshooting
+---------------
+
+If CMake cannot find ROOT, make sure root-config is on PATH or set ROOT_DIR.
+
+If mk_sample fails on beam normalization, check AMARANTIN_RUN_DB or pass
+--run-db explicitly.
+
+If samples-dag.mk does not rebuild when expected, inspect the corresponding
+.root.stamp file and compare it against the current list contents and binary.
+
+If mk_dataset fails, check that each manifest row has exactly two fields, that
+each referenced sample ROOT file is a valid persistent SampleIO object, and in
+the native scope mode that each sample root already carries the matching
+logical sample name plus beam / polarity metadata for the requested dataset
+scope. In the older compatibility path, each keyed sample argument must be of
+the form key=path.
+
+If mk_eventlist fails, check that the dataset sample ROOT files actually
+contain the named event and subrun trees and that the TTreeFormula selection
+expression is valid for the source event tree schema.

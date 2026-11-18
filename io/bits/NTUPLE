@@ -1,0 +1,581 @@
+input tree and provenance structure
+===================================
+
+Overview
+--------
+
+The upstream production code writes two persistent trees that are relevant to
+this repository:
+
+  EventSelectionFilter
+  SubRun
+
+The EventSelectionFilter tree is the event-level analysis ntuple.
+
+The SubRun tree is the subrun-level normalization and exposure tree.
+
+The production code can also write event-weight information either as branches
+on EventSelectionFilter or, if configured, in a separate EventWeights tree.
+
+EventSelectionFilter
+--------------------
+
+Always-written branches from EventSelectionFilter itself:
+
+  selected                   int
+  run                        int
+  sub                        int
+  evt                        int
+  is_data                    bool
+  is_fake_data               bool
+  is_numi                    bool
+
+Branches added by the DefaultAnalysis tool shown in the production code:
+
+  optical_filter_pe_beam             float
+  optical_filter_pe_veto             float
+  reco_neutrino_vertex_x             float
+  reco_neutrino_vertex_y             float
+  reco_neutrino_vertex_z             float
+  reco_neutrino_vertex_sce_x         float
+  reco_neutrino_vertex_sce_y         float
+  reco_neutrino_vertex_sce_z         float
+  num_slices                         int
+  crt_veto                           int
+  crt_hit_pe                         float
+  selection_pass                     int
+  software_trigger                   int
+  software_trigger_pre               int
+  software_trigger_post              int
+  software_trigger_pre_ext           int
+  software_trigger_post_ext          int
+  event_total_hits                   int
+  slice_pdg                          int
+  slice_num_hits                     int
+  slice_num_clusters                 int
+  slice_num_clusters_U               int
+  slice_num_clusters_V               int
+  slice_num_clusters_Y               int
+  num_pfps                           unsigned int
+  num_tracks                         unsigned int
+  num_showers                        unsigned int
+  total_hits_U                       unsigned int
+  total_hits_V                       unsigned int
+  total_hits_Y                       unsigned int
+  contained_fraction                 float
+  slice_id                           unsigned int
+  topological_score                  float
+  slice_cluster_fraction             float
+
+Vector-valued branches added by DefaultAnalysis:
+
+  pfp_slice_indices                  std::vector<int>
+  backtracked_pdg_codes              std::vector<int>
+  backtracked_energies               std::vector<float>
+  backtracked_track_ids              std::vector<int>
+  backtracked_purities               std::vector<float>
+  backtracked_completenesses         std::vector<float>
+  backtracked_overlay_purities       std::vector<float>
+  backtracked_momentum_x             std::vector<float>
+  backtracked_momentum_y             std::vector<float>
+  backtracked_momentum_z             std::vector<float>
+  backtracked_start_x                std::vector<float>
+  backtracked_start_y                std::vector<float>
+  backtracked_start_z                std::vector<float>
+  backtracked_start_time             std::vector<float>
+  backtracked_start_wire_U           std::vector<float>
+  backtracked_start_wire_V           std::vector<float>
+  backtracked_start_wire_Y           std::vector<float>
+  backtracked_sce_start_x            std::vector<float>
+  backtracked_sce_start_y            std::vector<float>
+  backtracked_sce_start_z            std::vector<float>
+  backtracked_sce_start_wire_U       std::vector<float>
+  backtracked_sce_start_wire_V       std::vector<float>
+  backtracked_sce_start_wire_Y       std::vector<float>
+  pfp_generations                    std::vector<uint>
+  pfp_track_daughters                std::vector<uint>
+  pfp_shower_daughters               std::vector<uint>
+  pfp_num_descendents                std::vector<uint>
+  pfp_vertex_x                       std::vector<float>
+  pfp_vertex_y                       std::vector<float>
+  pfp_vertex_z                       std::vector<float>
+  track_shower_scores                std::vector<float>
+  pfp_pdg_codes                      std::vector<int>
+  pfp_num_hits                       std::vector<int>
+  pfp_num_plane_hits_U               std::vector<int>
+  pfp_num_plane_hits_V               std::vector<int>
+  pfp_num_plane_hits_Y               std::vector<int>
+  pfp_num_subclusters_U              std::vector<int>
+  pfp_num_subclusters_V              std::vector<int>
+  pfp_num_subclusters_Y              std::vector<int>
+  pfp_max_subhit_fraction_U          std::vector<float>
+  pfp_max_subhit_fraction_V          std::vector<float>
+  pfp_max_subhit_fraction_Y          std::vector<float>
+  slice_topological_scores           std::vector<float>
+
+Branches added by the EventWeightAnalysis tool
+----------------------------------------------
+
+The EventWeightAnalysis tool can write event-weight content onto the main
+EventSelectionFilter tree.
+
+Scalar branches that may be present:
+
+  weightSpline                       float
+  weightTune                         float
+  weightSplineTimesTune              float
+  ppfx_cv                            float
+  knobRPAup                          double
+  knobRPAdn                          double
+  knobCCMECup                        double
+  knobCCMECdn                        double
+  knobAxFFCCQEup                     double
+  knobAxFFCCQEdn                     double
+  knobVecFFCCQEup                    double
+  knobVecFFCCQEdn                    double
+  knobDecayAngMECup                  double
+  knobDecayAngMECdn                  double
+  knobThetaDelta2Npiup               double
+  knobThetaDelta2Npidn               double
+  knobThetaDelta2NRadup              double
+  knobThetaDelta2NRaddn              double
+  knobNormCCCOHup                    double
+  knobNormCCCOHdn                    double
+  knobNormNCCOHup                    double
+  knobNormNCCOHdn                    double
+  knobxsr_scc_Fv3up                  double
+  knobxsr_scc_Fv3dn                  double
+  knobxsr_scc_Fa3up                  double
+  knobxsr_scc_Fa3dn                  double
+  RootinoFix                         double
+
+Container branches that may be present:
+
+  weights                            std::map<std::string, std::vector<double>>
+  weightsFlux                        std::vector<unsigned short>
+  weightsGenie                       std::vector<unsigned short>
+  weightsReint                       std::vector<unsigned short>
+  weightsPPFX                        std::vector<unsigned short>
+  weightsGenieUp                     std::vector<unsigned short>
+  weightsGenieDn                     std::vector<unsigned short>
+
+Notes on EventWeightAnalysis:
+
+  The exact set of weight branches depends on configuration flags such as
+  createMapBranch, createFluxBranch, createGenieBranch, createReintBranch,
+  createSplineBranch, createTuneBranch, createSplineTimesTuneBranch,
+  createPPFXBranch, and createGenieUpDnVecs.
+
+  The weights map can include combined products like:
+
+    All_UBGenie
+    reint_all
+    ppfx_all
+    flux_all
+
+  as well as individual named weight vectors copied from the art
+  MCEventWeight products.
+
+EventWeights
+------------
+
+If EventWeightAnalysis is configured with createDedicatedTree=true, it also
+writes a separate EventWeights tree containing:
+
+  run                int
+  subRun             int
+  evt                int
+  weights            std::map<std::string, std::vector<double>>
+
+Branches added by the ImageAnalysis tool
+----------------------------------------
+
+The ImageAnalysis tool can add image- and inference-oriented branches onto the
+main EventSelectionFilter tree.
+
+Scalar branches written by ImageAnalysis:
+
+  reco_neutrino_vertex_x             float
+  reco_neutrino_vertex_y             float
+  reco_neutrino_vertex_z             float
+  active_pixels_u                    int
+  active_pixels_v                    int
+  active_pixels_w                    int
+  is_vtx_in_image_u                  bool
+  is_vtx_in_image_v                  bool
+  is_vtx_in_image_w                  bool
+
+Detector-image sparse content:
+
+  detector_image_u_index             std::vector<uint32_t>
+  detector_image_u_adc               std::vector<float>
+  detector_image_v_index             std::vector<uint32_t>
+  detector_image_v_adc               std::vector<float>
+  detector_image_w_index             std::vector<uint32_t>
+  detector_image_w_adc               std::vector<float>
+
+Semantic-image content:
+
+  semantic_image_u_label             std::vector<uint8_t>
+  semantic_image_v_label             std::vector<uint8_t>
+  semantic_image_w_label             std::vector<uint8_t>
+  slice_semantic_active_pixels_u     std::vector<int>
+  slice_semantic_active_pixels_v     std::vector<int>
+  slice_semantic_active_pixels_w     std::vector<int>
+  semantic_label_names               std::vector<std::string>
+
+Inference prediction content:
+
+  inf_model                          std::vector<std::string>
+  inf_n_scores                       std::vector<int>
+  inf_scores                         std::vector<float>
+
+Inference performance content:
+
+  inf_t_write_req_ms                 std::vector<float>
+  inf_t_exec_total_ms                std::vector<float>
+  inf_t_read_resp_ms                 std::vector<float>
+  inf_t_child_total_ms               std::vector<float>
+  inf_t_child_setup_ms               std::vector<float>
+  inf_t_child_infer_ms               std::vector<float>
+  inf_t_child_post_ms                std::vector<float>
+  inf_child_max_rss_mb               std::vector<float>
+
+Notes on ImageAnalysis:
+
+  The image content is written per slice and is organised by plane:
+
+    U
+    V
+    W
+
+  detector_image_*_index and detector_image_*_adc form sparse detector-image
+  content for each plane.
+
+  semantic_image_*_label stores per-pixel semantic labels, and
+  slice_semantic_active_pixels_* stores counts per semantic label for the
+  corresponding plane.
+
+  semantic_label_names is populated from
+  image::SemanticClassifier::semantic_label_names and provides the label-name
+  ordering for the semantic-count vectors.
+
+  The inference branches are optional and depend on whether the production job
+  provides InferencePredProduct and InferencePerfProduct using the configured
+  tags.
+
+Branches added by the TruthAnalysis tool
+----------------------------------------
+
+The TruthAnalysis tool can add truth-level neutrino-interaction, flux, and
+primary-particle content onto the main EventSelectionFilter tree.
+
+Neutrino-interaction scalar branches:
+
+  nu_pdg                           int
+  int_ccnc                         int
+  int_mode                         int
+  int_type                         int
+  nu_E                             float
+  ccnc                             int
+  interaction_mode                 int
+  interaction_type                 int
+  nu_v                             float[3]
+  nu_dir                           float[3]
+  is_nu_mu_cc                      bool
+  nu_theta                         float
+  nu_pt                            float
+  tgt_pdg                          int
+  struck_nucleon_pdg               int
+  kin_W                            float
+  bjorken_x                        float
+  inelasticity_y                   float
+  Q2                               float
+  nu_px                            float
+  nu_py                            float
+  nu_pz                            float
+
+Truth-neutrino vertex and mapping branches:
+
+  nu_vtx_x                         float
+  nu_vtx_y                         float
+  nu_vtx_z                         float
+  nu_vtx_wire_u                    float
+  nu_vtx_wire_v                    float
+  nu_vtx_wire_w                    float
+  nu_vtx_t                         float
+  nu_vtx_sce_x                     float
+  nu_vtx_sce_y                     float
+  nu_vtx_sce_z                     float
+  lep_E                            float
+  nu_true_px                       float
+  nu_true_py                       float
+  nu_true_pz                       float
+  nu_vtx_in_fv                     bool
+
+Flux and beamline branches:
+
+  flux_path_len                    float
+  flux_parent_pdg                  int
+  flux_hadron_pdg                  int
+  flux_decay_mode                  int
+  flux_decay_vtx_x                 double
+  flux_decay_vtx_y                 double
+  flux_decay_vtx_z                 double
+  flux_decay_px                    double
+  flux_decay_py                    double
+  flux_decay_pz                    double
+  numi_L                           double
+  numi_offaxis_deg                 float
+  bnb_L                            double
+  bnb_offaxis_deg                  float
+
+Primary-particle branches:
+
+  prim_pdg                         std::vector<int>
+  prim_track_id                    std::vector<int>
+  prim_E                           std::vector<float>
+  prim_n_scat_elastic              std::vector<uint>
+  prim_n_scat_inelastic            std::vector<uint>
+  prim_px                          std::vector<float>
+  prim_py                          std::vector<float>
+  prim_pz                          std::vector<float>
+  prim_p_end                       std::vector<float>
+  prim_vx                          std::vector<float>
+  prim_vy                          std::vector<float>
+  prim_vz                          std::vector<float>
+  prim_end_x                       std::vector<float>
+  prim_end_y                       std::vector<float>
+  prim_end_z                       std::vector<float>
+  prim_final_state                 std::vector<std::string>
+  prim_bt_completeness             std::vector<float>
+  prim_bt_purity                   std::vector<float>
+
+Primary-daughter branches:
+
+  prim_dau_pdg                     std::vector<std::vector<int>>
+  prim_dau_E                       std::vector<std::vector<float>>
+  prim_dau_process_flat            std::vector<std::string>
+  prim_dau_process_idx             std::vector<size_t>
+  prim_dau_px                      std::vector<std::vector<float>>
+  prim_dau_py                      std::vector<std::vector<float>>
+  prim_dau_pz                      std::vector<std::vector<float>>
+  prim_dau_vx                      std::vector<std::vector<float>>
+  prim_dau_vy                      std::vector<std::vector<float>>
+  prim_dau_vz                      std::vector<std::vector<float>>
+
+Truth event-balance summary branches:
+
+  sum_pt_true                      float
+  sum_pt_vis                       float
+  sum_p_true                       float
+  sum_p_vis                        float
+  sum_E_vis                        float
+
+Notes on TruthAnalysis:
+
+  TruthAnalysis is only meaningful for non-data samples. On data events the
+  truth-oriented branches are reset to empty or sentinel values.
+
+  The truth-neutrino fields are taken from the first MCTruth neutrino record
+  in the event when NeutrinoSet() is true.
+
+  prim_* vectors are aligned element-by-element and describe primary final
+  state MC particles with Process() == "primary" and StatusCode() == 1.
+
+  prim_dau_* uses a nested-per-primary layout for PDG, energy, momentum, and
+  vertex content. prim_dau_process_flat and prim_dau_process_idx provide a
+  flattened process-string representation parallel to those per-primary
+  daughter collections.
+
+  prim_bt_completeness and prim_bt_purity are populated during analyseSlice()
+  by matching the selected reconstructed slice hits back to the truth primary
+  particles.
+
+Branches added by the LambdaAnalysis_tool
+----------------------------------------
+
+The LambdaAnalysis_tool can add truth-level strange-particle and Lambda-decay
+summary branches onto the main EventSelectionFilter tree.
+
+Muon-truth summary branches:
+
+  mu_truth_trackid                  int
+  mu_truth_pdg                      int
+  mu_p                              float
+  mu_theta                          float
+
+Generator-level strange final-state summary:
+
+  truth_is_nc                       bool
+  truth_has_strange_fs              bool
+  truth_has_nc_strangeness          bool
+  truth_has_fs_lambda0              bool
+  truth_has_fs_sigma0               bool
+  truth_has_g4_lambda0              bool
+  truth_has_g4_lambda0_to_ppi       bool
+  truth_has_g4_lambda0_from_sigma0  bool
+  truth_has_ks0                     bool
+  truth_has_pi0                     bool
+  truth_n_fs_lambda0                int
+  truth_n_fs_sigma0                 int
+  truth_n_g4_lambda0                int
+  truth_n_g4_lambda0_to_ppi         int
+  truth_n_g4_lambda0_from_sigma0    int
+  truth_n_ks0                       int
+  truth_n_pi0                       int
+  truth_fs_lambda0_p                std::vector<float>
+  truth_fs_sigma0_p                 std::vector<float>
+
+Geant4 Lambda-to-p-pi decay branches:
+
+  g4_lambda_trackid                 std::vector<int>
+  g4_lambda_pdg                     std::vector<int>
+  g4_lambda_E                       std::vector<float>
+  g4_lambda_mass                    std::vector<float>
+  g4_lambda_px                      std::vector<float>
+  g4_lambda_py                      std::vector<float>
+  g4_lambda_pz                      std::vector<float>
+  g4_lambda_p_mag                   std::vector<float>
+  g4_lambda_vx                      std::vector<float>
+  g4_lambda_vy                      std::vector<float>
+  g4_lambda_vz                      std::vector<float>
+  g4_lambda_endx                    std::vector<float>
+  g4_lambda_endy                    std::vector<float>
+  g4_lambda_endz                    std::vector<float>
+  g4_lambda_ct                      std::vector<float>
+  g4_lambda_decay_sep               std::vector<float>
+  g4_lambda_p_trackid               std::vector<int>
+  g4_lambda_pi_trackid              std::vector<int>
+  g4_lambda_p_p                     std::vector<float>
+  g4_lambda_pi_p                    std::vector<float>
+  g4_lambda_ppi_opening_angle       std::vector<float>
+
+Pattern-recognition / hit-assignment branches for matched Lambda decays:
+
+  g4_lambda_pr_valid_assignment     std::vector<int>
+  g4_lambda_pr_mu_purity            std::vector<float>
+  g4_lambda_pr_mu_completeness      std::vector<float>
+  g4_lambda_pr_p_purity             std::vector<float>
+  g4_lambda_pr_p_completeness       std::vector<float>
+  g4_lambda_pr_pi_purity            std::vector<float>
+  g4_lambda_pr_pi_completeness      std::vector<float>
+  g4_lambda_mu_true_hits            std::vector<int>
+  g4_lambda_p_true_hits             std::vector<int>
+  g4_lambda_pi_true_hits            std::vector<int>
+
+Notes on LambdaAnalysis_tool:
+
+  LambdaAnalysis_tool is only meaningful for non-data samples. On data events
+  its branches are reset to empty or sentinel values.
+
+  truth_* branches summarize generator-level strange final states from the
+  MCTruth record.
+
+  truth_has_nc_strangeness is true when the event is neutral current and has
+  at least one strange hadron in the generator final state.
+
+  truth_has_g4_lambda0_to_ppi and truth_n_g4_lambda0_to_ppi summarize Geant4
+  Lambda candidates with matched proton-plus-pion daughters.
+
+  The g4_lambda_* vectors are aligned element-by-element, one entry per
+  matched Geant4 Lambda decay candidate.
+
+  The g4_lambda_pr_* and g4_lambda_*_true_hits branches are filled during
+  analyseSlice() by matching the selected reconstructed slice content against
+  the truth muon, proton, and pion track IDs.
+
+Additional all-lambda truth branches may also be present on newer ntuples:
+
+  g4_all_lambda_trackid
+  g4_all_lambda_pdg
+  g4_all_lambda_parent_trackid
+  g4_all_lambda_parent_pdg
+  g4_all_lambda_has_sigma0_ancestor
+  g4_all_lambda_sigma0_ancestor_trackid
+  g4_all_lambda_sigma0_ancestor_pdg
+  g4_all_lambda_sigma0_ancestor_p
+  g4_all_lambda_has_ppi_decay
+  g4_all_lambda_p_trackid
+  g4_all_lambda_pi_trackid
+  g4_all_lambda_p_mag
+  g4_all_lambda_p_p
+  g4_all_lambda_pi_p
+  g4_all_lambda_decay_sep
+  g4_all_lambda_endx
+  g4_all_lambda_endy
+  g4_all_lambda_endz
+  g4_all_lambda_p_endx
+  g4_all_lambda_p_endy
+  g4_all_lambda_p_endz
+  g4_all_lambda_pi_endx
+  g4_all_lambda_pi_endy
+  g4_all_lambda_pi_endz
+  g4_all_lambda_start_in_fv
+  g4_all_lambda_decay_in_fv
+  g4_all_lambda_p_end_in_fv
+  g4_all_lambda_pi_end_in_fv
+  g4_all_lambda_ppi_contained_in_fv
+
+Downstream `amarantin` measurement-signal classification now uses the
+generator-level exit-state branches `truth_has_fs_lambda0`,
+`truth_has_fs_sigma0`, `truth_fs_lambda0_p`, and `truth_fs_sigma0_p` as the
+operational phase-space definition, and uses `truth_has_g4_lambda0` plus
+`truth_has_g4_lambda0_from_sigma0` to keep detector-secondaries out of the
+signal.
+
+Notes
+-----
+
+The full event tree schema is not fixed solely by EventSelectionFilter.
+
+Additional branches can be added by:
+
+  SelectionToolBase::setBranches(...)
+  AnalysisToolBase::setBranches(...)
+
+So the persistent schema of a produced event tree depends on the configured
+selection tool and analysis tools used in production.
+
+In particular, EventWeightAnalysis adds a substantial set of optional weight
+branches that are important for systematic reweighting studies.
+
+ImageAnalysis can also add large sparse-image, semantic-label, and inference
+payload branches that are relevant for ML-oriented downstream workflows and
+training snapshots.
+
+TruthAnalysis can add a large truth-level description of the interaction,
+beamline parentage, and truth-primary topology for MC samples.
+
+LambdaAnalysis_tool can add a more specialized strange-particle truth summary,
+including generator strange content and Geant4 Lambda-to-proton-pion decay
+topology.
+
+SubRun
+------
+
+The SubRun tree contains per-subrun normalization and exposure information:
+
+  run                int
+  subRun             int
+  pot                double
+  n_beam_gates       long long
+  n_ext_gates        long long
+  pot_per_gate       double
+  ext_equiv_pot      double
+
+How this relates to this repository
+-----------------------------------
+
+SampleIO:
+  Uses the upstream SubRun tree information to derive run and subrun
+  provenance and exposure summaries for persistent sample objects.
+
+DatasetIO:
+  Collects multiple persistent SampleIO objects into one keyed dataset
+  container and stores the per-sample normalization values.
+
+EventListIO:
+  Reads the job ROOT files referenced by DatasetIO, applies a TTreeFormula
+  selection to the upstream event tree, and copies the selected event entries
+  plus the upstream SubRun tree into one persistent event-list file.

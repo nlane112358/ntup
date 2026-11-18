@@ -1,0 +1,507 @@
+Syst
+====
+
+Overview
+--------
+syst/ turns selected EventListIO rows into bin-wise uncertainty summaries.
+
+For the longer-term covariance-first target state and migration plan informed
+by `hive`, see `syst/VISION.md`.
+
+It does not decide the event selection that created the event list, and it
+does not render plots. Its job is:
+
+  selected rows
+      ->
+  nominal histogram + detector / universe variations
+      ->
+  covariance-first family summaries
+      ->
+  optional DistributionIO cache
+
+The main entrypoints are:
+
+  HistogramSpec            --describes-> one observable + binning + selection
+  SystematicsOptions       --selects--> which systematic families to compute
+  evaluate(...)            --returns--> one SystematicsResult
+  cache_key(...)           --names----> one cacheable request
+  build_systematics_cache  --writes--> many cached DistributionIO entries
+
+End-to-end flow
+---------------
+For one `(sample_key, HistogramSpec)` request, syst/ does the following:
+
+1. Read the selected `TTree` for the nominal sample from `EventListIO`.
+2. Fill the nominal histogram from:
+   - `HistogramSpec::branch_expr`
+   - `HistogramSpec::selection_expr`
+   - the central event weight branch `__w__`
+3. Optionally evaluate enabled systematic families.
+4. Combine the family summaries into one `SystematicsResult`.
+5. Optionally store or load the fine-binned result through `DistributionIO`.
+
+The result returned to callers is always a `SystematicsResult` with:
+
+- `nominal`
+- optional detector envelope
+- optional `genie`, `flux`, and `reint` family summaries
+- combined `total_down` / `total_up`
+
+Two-lane view
+-------------
+The clearest way to read syst/ is as two separate lanes that are built
+independently and then merged into one final result:
+
+  lane A: detector variations from separate EventListIO samples
+      +
+  lane B: reweightable universes from branches on the nominal sample
+      ->
+  one merged SystematicsResult
+
+This is the important conceptual split:
+
+- detector systematics are alternate selected samples
+- GENIE / flux / reinteraction systematics are alternate weights on the
+  nominal selected sample
+
+Math sketch
+-----------
+The internal math is easiest to read as one nominal yield plus two kinds of
+systematic shift objects:
+
+  selected rows
+      |
+      v
+  nominal yield y
+      |
+      +--> detector source shifts s^(d)
+      |         |
+      |         v
+      |     V^det = sum_d s^(d) (s^(d))^T
+      |
+      +--> universe-family shifts Delta^(u)
+                |
+                v
+            V^F = (1/N) sum_u Delta^(u) (Delta^(u))^T
+      |
+      v
+  sigma_i = sqrt(max(V_ii, 0))
+      |
+      v
+  derived envelopes and total band
+
+The canonical persisted object for reweight families is the absolute covariance
+matrix `V`, not the derived `sigma` band.
+
+### Nominal yield
+
+For one histogram bin `i`, the nominal yield is:
+
+  y_i = sum_e w_e * 1[e -> bin i]
+
+where `w_e` is the persisted central event weight `__w__`.
+
+### Detector-source covariance
+
+For detector source `d`, syst/ builds one source-local central-value histogram
+and one varied histogram on the same requested observable and binning:
+
+  s_i^(d) = y_i^(var,d) - y_i^(cv,d)
+
+The detector covariance is then the sum of outer products:
+
+  V^det_ij = sum_d s_i^(d) * s_j^(d)
+
+The returned detector band is derived from the diagonal only:
+
+  sigma_i^det = sqrt(max(V^det_ii, 0))
+  y_i^det,down = max(0, y_i - sigma_i^det)
+  y_i^det,up   = y_i + sigma_i^det
+
+### Reweight-family covariance
+
+For universe `u` in one family `F`, the rebinned universe prediction is:
+
+  y_i^(u) = sum_e w_e * alpha_(e,u) * 1[e -> bin i]
+
+where `alpha_(e,u)` is the decoded universe weight on event `e`.
+
+The universe shift relative to the nominal prediction is:
+
+  Delta_i^(u) = y_i^(u) - y_i
+
+and the family covariance uses the internal `1/N` normalization:
+
+  V^F_ij = (1/N) * sum_u Delta_i^(u) * Delta_j^(u)
+
+The derived per-bin family sigma is:
+
+  sigma_i^F = sqrt(max(V^F_ii, 0))
+
+If eigenmode compression is enabled, it is derived from the covariance
+eigendecomposition:
+
+  V^F = U Lambda U^T
+  mode_k = sqrt(lambda_k) * u_k
+
+### Exact rebinning
+
+If a cached covariance is rebinned later, the exact transform is:
+
+  V' = R * V * R^T
+
+where `R` is the linear rebin matrix from the cached fine binning to the
+requested target binning.
+
+### Total band
+
+The current merged `total_down` / `total_up` summary is a binwise quadrature
+band, not a separately persisted total covariance matrix:
+
+  (sigma_i^tot)^2 =
+      (sigma_i^det)^2 +
+      (sigma_i^genie)^2 +
+      (sigma_i^flux)^2 +
+      (sigma_i^reint)^2
+
+  y_i^tot,down = max(0, y_i - sigma_i^tot)
+  y_i^tot,up   = y_i + sigma_i^tot
+
+Systematic lanes
+----------------
+The library currently handles those two kinds of systematic inputs.
+
+### 1. Detector systematics
+
+Detector systematics come from separate selected samples in `EventListIO`.
+
+The usual shape is:
+
+  nominal sample key
+      +
+  detector-variation sample keys
+      ->
+  one nominal histogram + one CV/varied pair per named detector source
+      ->
+  detector source shifts
+      ->
+  detector covariance
+      ->
+  derived detector envelope
+
+The detector variation keys can be supplied explicitly through
+`SystematicsOptions::detector_sample_keys` or inferred from
+`EventListIO::detector_mates(...)` during cache building.
+
+For detector systematics, syst/:
+
+- fills one histogram for the nominal sample
+- resolves one source-local detector CV sample and one varied sample for each
+  named detector source when that metadata is available
+- forms one detector shift vector per source:
+  - `s^(d) = y^(var,d) - y^(cv,d)`
+- sums those source outer products into detector covariance:
+  - `V^det = sum_d s^(d) (s^(d))^T`
+- stores detector source labels, matched sample keys, shift vectors, detector
+  covariance, and detector templates in the cache when building a persistent
+  entry
+- derives the detector envelope from the detector covariance diagonal:
+  - `detector.down`
+  - `detector.up`
+
+### 2. Reweightable universe families
+
+GENIE, flux, and reinteraction systematics come from weight branches on the
+nominal selected tree itself.
+
+The current branch mapping is:
+
+- GENIE: `weightsGenie`
+- GENIE paired knobs: optional `weightsGenieUp` / `weightsGenieDn`
+- flux: prefer `weightsPPFX`, otherwise fall back to `weightsFlux`
+- reinteraction: `weightsReint`
+
+The universe and paired-knob branches are packed `vector<unsigned short>`
+payloads whose elements are decoded by dividing by `1000`. Their persisted
+element type must match exactly: ROOT collection conversion is rejected because
+it changes that encoding. Scalar central-weight conversions remain accepted
+when ROOT reports a non-negative binding status. All calculation-owned branch
+addresses are released on exit, and binding or entry-read failures are hard
+errors rather than partial systematic results.
+
+For each enabled family, syst/:
+
+- reads the branch of packed universe weights from the nominal tree
+- fills one histogram per universe using the central weight `__w__` multiplied
+  by the decoded universe weight
+- builds a covariance matrix from the universe histograms
+- persists that covariance as the canonical family payload
+- derives:
+  - per-bin `sigma`
+  - optional eigenmode compression
+  - a derived envelope built from `nominal +/- sigma`
+
+The important detail is that `sigma`, compressed modes, and envelopes are all
+derived from the family covariance. The covariance is the family truth that
+survives cache write/read and exact later rebinning.
+
+So detector systematics come from separate event-list samples, while the
+reweightable families come from alternate weights on the nominal sample.
+
+### 3. Optional paired GENIE knob lane
+
+If the selected tree carries `weightsGenieUp` and `weightsGenieDn`, and the
+request enables the lane, syst/ keeps those paired knob shifts separate from
+the GENIE multisim family.
+
+For knob source `k`:
+
+- read the packed `up` and `down` weights on the nominal selected tree
+- fill the shift directly from the central weight `__w__`:
+  - `s^(k) = 0.5 * (y^(up,k) - y^(down,k))`
+- sum those explicit source shifts into covariance:
+  - `V^knob = sum_k s^(k) (s^(k))^T`
+- persist:
+  - reviewed knob source labels
+  - knob shift vectors
+  - knob covariance
+- derive only a diagonal-based envelope when a simple band is needed
+
+This lane is covariance-first and source-resolved, just like detector shifts.
+It is not folded into the GENIE multisim family.
+
+Lane-by-lane breakdown
+----------------------
+For one request, the implementation is easiest to follow in this order.
+
+### A. Nominal histogram
+
+Everything starts from the nominal selected tree:
+
+- read the nominal `EventListIO` tree for `sample_key`
+- apply `HistogramSpec::selection_expr` if present
+- evaluate `HistogramSpec::branch_expr`
+- fill the nominal binned spectrum with `__w__`
+
+This nominal histogram is the reference for all later comparisons.
+
+### B. Detector lane
+
+If detector systematics are enabled:
+
+- collect the detector variation sample keys
+- resolve named detector sources against their source-local CV samples
+- fill the same histogram for each detector CV and varied sample
+- build one source shift vector:
+  - `s^(d) = y^(var,d) - y^(cv,d)`
+- sum those shifts into detector covariance:
+  - `V^det = sum_d s^(d) (s^(d))^T`
+- build:
+  - detector templates for persistent cache storage and fallback compatibility
+  - detector covariance for canonical cache storage
+  - detector envelope `down` / `up` as a diagonal-derived summary
+
+This lane answers:
+
+  "How much do the binned yields move if I switch to detector-variation
+  samples?"
+
+### C. Reweighting lane
+
+If `genie`, `flux`, or `reint` are enabled:
+
+- stay on the nominal tree
+- read the corresponding multi-universe weight branch
+  - for the logical flux family, prefer `weightsPPFX` and otherwise use
+    `weightsFlux`
+- refill the same binned observable once per universe
+- form one universe shift vector per universe:
+  - `Delta^(u) = y^(u) - y`
+- convert the universe set into a covariance-first family summary:
+  - `V^F = (1/N) sum_u Delta^(u) (Delta^(u))^T`
+- derive:
+  - per-bin `sigma`
+  - optional eigenmode compression
+  - a simple envelope from `nominal +/- sigma`
+
+This lane answers:
+
+  "How much do the binned yields move if I keep the same selected events but
+  vary the event weights?"
+
+### D. Optional paired GENIE knob lane
+
+If `genie_knobs` is enabled and `weightsGenieUp` / `weightsGenieDn` exist:
+
+- stay on the nominal tree
+- read the paired `up` / `down` knob vectors in the reviewed local source order
+- build one paired source shift vector per knob:
+  - `s^(k) = 0.5 * (y^(up,k) - y^(down,k))`
+- convert those explicit knob shifts into covariance:
+  - `V^knob = sum_k s^(k) (s^(k))^T`
+- persist:
+  - knob source labels
+  - knob shift vectors
+  - knob covariance
+- derive a simple diagonal envelope only when a band is needed for summaries
+
+This lane answers:
+
+  "How much do the binned yields move if I apply one paired GENIE knob shift
+  at a time on the nominal selected events?"
+
+How totals are formed
+---------------------
+After the detector lane and reweighting lane are built, syst/ combines them into
+`total_down` and `total_up`.
+
+The current combination is bin-by-bin:
+
+- take `sigma^det` from the detector covariance diagonal, via the derived
+  detector envelope, if present
+- take the per-bin `sigma` from each enabled universe family covariance
+- add those contributions in quadrature
+- apply the final downward or upward shift to the nominal bin
+
+This gives one simple merged envelope for downstream plotting or channel
+assembly.
+
+Cache behavior
+--------------
+There are two evaluation modes.
+
+### Memory-only evaluation
+
+`evaluate(eventlist, sample_key, spec, options)` works directly from
+`EventListIO` and can use only the in-process memory cache.
+
+### Persistent cache evaluation
+
+`evaluate(eventlist, distfile, sample_key, spec, options)` can:
+
+- load from `DistributionIO`
+- compute and write missing entries
+- rebuild entries
+
+depending on `SystematicsOptions::persistent_cache`:
+
+- `kMemoryOnly`
+- `kLoadOnly`
+- `kComputeIfMissing`
+- `kRebuild`
+
+When a persistent cache is built, the stored entry is the fine-binned cache
+surface. A later read can rebin that cached payload back to the requested
+`HistogramSpec`.
+
+The cached `DistributionIO::Spectrum` holds:
+
+- nominal bins
+- `sumw2`
+- detector source labels
+- detector source-local CV sample keys
+- detector variation sample keys
+- detector shift vectors
+- detector covariance
+- optional GENIE knob source labels
+- optional GENIE knob shift vectors
+- optional GENIE knob covariance
+- detector templates and detector envelope
+- family `sigma`
+- family covariance
+- optional family eigenvalues and eigenmodes
+- optional retained universe histograms
+- combined `total_down` / `total_up`
+
+Persistent cache safety
+-----------------------
+`DistributionIO` metadata is treated as part of the cache contract.
+
+A non-empty cache file must match:
+
+- the current `EventListIO` path
+- the current systematics cache schema version
+
+If it does not, syst/ now rejects that file instead of silently relabeling and
+reusing stale entries.
+
+Rebinning note
+--------------
+Exact later rebinning of a covariance-carrying family or detector payload uses
+the linear transform:
+
+  V' = R * V * R^T
+
+Exact later rebinning of a universe family therefore requires at least one of
+these stored summaries:
+
+- covariance
+- eigenmodes
+- retained universe histograms
+
+Covariance is now the canonical persisted family payload. Older caches that
+contain only per-bin `sigma` remain limited to the cached binning itself.
+
+What lives where
+----------------
+Keep the responsibilities sharp:
+
+- `EventListIO`
+  owns the selected rows and sample metadata
+- `syst/`
+  decides how to turn those rows into bin-wise systematic summaries
+- `DistributionIO`
+  owns the on-disk cache format for those summaries
+- downstream `plot/` and external export / fit consumers
+  consume the summaries, but should not recompute the systematics policy here
+
+Public surface
+--------------
+Systematics.hh
+  Defines the full syst/ interface:
+
+  HistogramSpec
+    One branch expression, one binning, one selection.
+
+  SystematicsOptions
+    Controls cache policy, enabled families, detector sample keys, covariance
+    construction, retained universes, and eigenmode compression.
+
+  SystematicsResult
+    Holds nominal bins, detector envelope, optional universe-family payloads
+    for `genie`, `flux`, and `reint`, and combined `total_up` /
+    `total_down` summaries.
+
+  CacheBuildOptions and CacheRequest
+    Describe one or more persisted cache builds.
+
+  evaluate(...)
+    Compute one systematic result, either directly from EventListIO or with a
+    DistributionIO persistent cache surface.
+
+  build_systematics_cache(...)
+    Batch-build persisted DistributionIO cache entries.
+
+  make_histogram(...)
+    Convenience helper for converting a result payload back into TH1D form.
+
+Notes
+-----
+Eigen is required for this library.
+
+Persistent cache policy lives here, but persistence ownership still belongs to
+io/. syst/ chooses what to compute; DistributionIO owns how those payloads are
+stored on disk.
+
+Boundary notes
+--------------
+syst/ should stay focused on:
+
+  EventListIO rows
+      ->
+  nominal + systematic bin summaries
+      ->
+  DistributionIO cache payloads or in-memory export / plot inputs
+
+It should not absorb selection-building logic from ana/ or rendering logic
+from plot/.

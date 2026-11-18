@@ -1,0 +1,76 @@
+IO
+==
+
+Overview
+--------
+io/ contains only persistence classes and low-level private helper code.
+The repo-wide module/data-flow diagram lives at docs/repo-internals.puml.
+
+The classes form a simple chain:
+
+  input ROOT files
+      |
+      v
+  ShardIO
+      |
+      v
+  SampleIO
+      |
+      v
+  DatasetIO
+      |
+      v
+  EventListIO
+      |
+      v
+  DistributionIO
+
+More concretely:
+
+  ShardIO          --scans--> one input file list / shard
+  SampleIO         --builds--> one sample container from one or more shards
+  SampleIO         --exports-> DatasetIO::Sample metadata
+  DatasetIO        --holds--> many named samples and their metadata
+  EventListIO      --writes-> selected event trees and subrun trees
+  DistributionIO   --writes-> binned distributions and persisted systematics payloads
+
+Class notes
+-----------
+ShardIO
+  Small record for one shard of input ROOT files. It scans subruns, POT, and
+  event counts and can write or read that shard summary.
+
+SampleIO
+  Builds a sample-level container from one or more shard inputs. It is the
+  bridge between raw input lists and DatasetIO::Sample
+  metadata. The intended logical-sample surface now includes:
+  - optional logical sample identity
+  - shard/sample-list provenance
+  - aggregate run/subrun normalization entries
+
+DatasetIO
+  Persistent collection of named samples. It stores sample metadata and sample
+  provenance, but not selected event trees. It can now carry the logical
+  run/subrun normalization surface needed by downstream event-list building.
+
+EventListIO
+  Persistent analysis-ready output. It stores copied selected event trees,
+  subrun trees, and sample metadata.
+  Use it for row-wise analysis, event displays, and exploratory plotting.
+
+DistributionIO
+  Persistent bin-wise output. It stores binned distributions, statistical
+  sumw2, and persisted systematic summaries derived from EventListIO.
+  Use it for repeated plotting and other bin-wise downstream work.
+
+Private material
+----------------
+bits/
+  Private helper code and schema notes used by io/ itself.
+
+bits/NTUPLE
+  Reference for the upstream input ntuple schema.
+
+bits/DERIVED
+  Reference for framework-owned derived columns and persisted EventListIO
+  structure.

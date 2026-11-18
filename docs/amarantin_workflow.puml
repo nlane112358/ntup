@@ -1,0 +1,172 @@
+@startuml
+' =============================================================================
+' amarantin Measurement & Template Pipeline
+' Data flow: upstream candidate records, write path, persistent surfaces,
+' systematic cache generation, and downstream COLLIE profile-likelihood handoff.
+' =============================================================================
+!pragma layout smetana
+
+left to right direction
+scale max 1750*1100
+
+skinparam defaultFontSize 10
+skinparam wrapWidth 140
+skinparam nodesep 16
+skinparam ranksep 24
+skinparam padding 3
+
+!$INK     = "#111827"
+!$ART     = "#1D4ED8"
+!$TOOLS   = "#15803D"
+!$CFG     = "#B45309"
+!$DATA    = "#111827"
+!$NOTE_BG = "#F9FAFB"
+!$NOTE_BR = "#9CA3AF"
+!$IMPLICIT = "#6B7280"
+
+hide stereotype
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Helvetica
+skinparam defaultFontColor $INK
+skinparam linetype ortho
+skinparam shadowing false
+skinparam roundCorner 0
+skinparam dpi 160
+skinparam defaultTextAlignment center
+skinparam LineThickness 1
+skinparam ArrowThickness 1.1
+skinparam ArrowColor $INK
+skinparam packageStyle rectangle
+skinparam componentStyle rectangle
+
+skinparam package<<cfg>> {
+  BackgroundColor #FFFFFF
+  BorderColor $CFG
+  FontColor $INK
+}
+skinparam component<<cfg>> {
+  BackgroundColor #FEF3C7
+  BorderColor $CFG
+  FontColor $INK
+}
+skinparam artifact<<cfg>> {
+  BackgroundColor #FEF3C7
+  BorderColor $CFG
+  FontColor $INK
+}
+
+skinparam package<<art>> {
+  BackgroundColor #EEF3FF
+  BorderColor $ART
+  FontColor $INK
+}
+skinparam component<<art>> {
+  BackgroundColor #E3EAFD
+  BorderColor $ART
+  FontColor $INK
+}
+
+skinparam package<<tools>> {
+  BackgroundColor #EFF9F3
+  BorderColor $TOOLS
+  FontColor $INK
+}
+skinparam component<<tools>> {
+  BackgroundColor #E0F2E9
+  BorderColor $TOOLS
+  FontColor $INK
+}
+
+skinparam package<<data>> {
+  BackgroundColor #FFFFFF
+  BorderColor $DATA
+  FontColor $INK
+}
+skinparam artifact<<data>> {
+  BackgroundColor #F3F4F6
+  BorderColor $DATA
+  FontColor $INK
+}
+
+skinparam note {
+  BackgroundColor $NOTE_BG
+  BorderColor $NOTE_BR
+  FontColor $INK
+}
+
+' =============================================================================
+' Upstream Inputs & Configuration
+' =============================================================================
+package "Upstream Inputs & Configuration" <<cfg>> {
+  artifact "searchingforstrangeness\nEventSelectionFilter ntuples\n& SubRun POT trees" as UPSTREAM_NTUPLES <<cfg>>
+  artifact "Run database numi_v4.db\ntarget exposure P_target\n& gen exposure P_gen" as RUN_DB <<cfg>>
+  component "Analysis manifests\ncatalog.tsv / datasets.tsv\ncut presets & signal def" as CFG_MANIFESTS <<cfg>>
+  component "CLI & workflow orchestration\nmake / shell scripts\ninvoke mk_* apps" as RUNTIME_DRV <<cfg>>
+
+  UPSTREAM_NTUPLES -[hidden]down-> RUN_DB
+  RUN_DB -[hidden]down-> CFG_MANIFESTS
+  CFG_MANIFESTS -[hidden]down-> RUNTIME_DRV
+}
+
+' =============================================================================
+' Write Path (Amarantin Pipeline Engines)
+' =============================================================================
+package "Write path (Amarantin pipeline engines)" <<art>> {
+  component "mk_sample\nscan shard TTrees\n& compute w_norm" as MK_SAMPLE <<art>>
+  component "mk_dataset\nbundle logical samples\nper run & polarity" as MK_DATASET <<art>>
+  component "mk_eventlist\nana::build_event_list\npreselection & nominal weights\nw_nom = w_norm * w_cv" as MK_EVENTLIST <<art>>
+  component "mk_dist\nsyst::build_systematics_cache\nevaluate multisim & detector\nsystematics on D(x)" as MK_DIST <<art>>
+
+  MK_SAMPLE -down-> MK_DATASET : workflow
+  MK_DATASET -down-> MK_EVENTLIST : workflow
+  MK_EVENTLIST -down-> MK_DIST : optional
+}
+
+' =============================================================================
+' Persistent Surfaces (io/ Architecture)
+' =============================================================================
+package "Persistent surfaces (io/ architecture)" <<data>> {
+  artifact "ShardIO\nshard file paths\n& subrun scan records" as SHARD_IO <<data>>
+  artifact "SampleIO\nlogical sample container\n& run/subrun normalisation" as SAMPLE_IO <<data>>
+  artifact "DatasetIO\nkeyed sample collection\n& dataset scope provenance" as DATASET_IO <<data>>
+  artifact "EventListIO\nselected candidate rows\n__w__, __w_norm__, __w_cv__\n& neural score D(x)" as EVENTLIST_IO <<data>>
+  artifact "DistributionIO\ncached fine binned spectra\nnominal, MC stat variances,\n& systematic universes" as DIST_IO <<data>>
+
+  SHARD_IO -right-> SAMPLE_IO : assemble
+  SAMPLE_IO -down-> DATASET_IO
+  DATASET_IO -down-> EVENTLIST_IO
+  EVENTLIST_IO -down-> DIST_IO
+}
+
+' =============================================================================
+' Read Side & Downstream COLLIE Fitting
+' =============================================================================
+package "Read side & COLLIE inference" <<tools>> {
+  component "Row-wise inspection\nsnapshot::*\ndraw_event_display\ncut-flow validation" as ROW_READ <<tools>>
+  component "Cached distribution queries\nmake_histogram\ncategory breakdowns\nstacked validation plots" as BIN_READ <<tools>>
+  component "Handoff exports\nmk_collie native channels\nmk_cov covariance matrices" as EXPORT_TOOLS <<art>>
+  artifact "COLLIE profile-likelihood fit\nbinned Poisson deviance\nnuisance profiling & q(mu)\ncross-section scale mu" as COLLIE_FIT <<data>>
+
+  ROW_READ -[hidden]down-> BIN_READ
+  BIN_READ -[hidden]down-> EXPORT_TOOLS
+  EXPORT_TOOLS -down-> COLLIE_FIT : writes channels
+}
+
+' =============================================================================
+' Inter-Package Wiring
+' =============================================================================
+UPSTREAM_NTUPLES --> MK_SAMPLE : source shards
+RUN_DB ..> MK_SAMPLE : P_target / P_gen
+CFG_MANIFESTS ..> MK_DATASET : sample defs
+RUNTIME_DRV ..> MK_SAMPLE : drives pipeline
+
+MK_SAMPLE --> SAMPLE_IO : writes
+MK_DATASET --> DATASET_IO : writes
+MK_EVENTLIST --> EVENTLIST_IO : writes
+MK_DIST --> DIST_IO : writes
+
+EVENTLIST_IO --> ROW_READ : reads rows
+DIST_IO --> BIN_READ : reads bins
+DIST_IO --> EXPORT_TOOLS : reads spectra
+
+@enduml

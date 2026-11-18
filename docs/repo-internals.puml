@@ -1,0 +1,164 @@
+@startuml
+' =============================================================================
+' amarantin internals
+' Cleaner repo flow: write path, persistent surfaces, and read-side consumers.
+' =============================================================================
+!pragma layout smetana
+
+left to right direction
+' A4-ish landscape @160dpi: keep enough width for three clean columns.
+scale max 1750*1100
+
+skinparam defaultFontSize 10
+skinparam wrapWidth 140
+skinparam nodesep 14
+skinparam ranksep 24
+skinparam padding 2
+
+!$INK     = "#111827"
+!$ART     = "#1D4ED8"
+!$TOOLS   = "#15803D"
+!$CFG     = "#B45309"
+!$DATA    = "#111827"
+!$NOTE_BG = "#F9FAFB"
+!$NOTE_BR = "#9CA3AF"
+
+hide stereotype
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Helvetica
+skinparam defaultFontColor $INK
+skinparam linetype ortho
+skinparam shadowing false
+skinparam roundCorner 0
+skinparam dpi 160
+skinparam defaultTextAlignment center
+skinparam LineThickness 1
+skinparam ArrowThickness 1.1
+skinparam ArrowColor $INK
+skinparam packageStyle rectangle
+skinparam componentStyle rectangle
+
+skinparam component<<cfg>> {
+  BackgroundColor #FEF3C7
+  BorderColor $CFG
+  FontColor $INK
+}
+skinparam artifact<<cfg>> {
+  BackgroundColor #FEF3C7
+  BorderColor $CFG
+  FontColor $INK
+}
+
+skinparam package<<art>> {
+  BackgroundColor #E3EAFD
+  BorderColor $ART
+  FontColor $INK
+}
+skinparam component<<art>> {
+  BackgroundColor #E3EAFD
+  BorderColor $ART
+  FontColor $INK
+}
+
+skinparam package<<tools>> {
+  BackgroundColor #E0F2E9
+  BorderColor $TOOLS
+  FontColor $INK
+}
+skinparam component<<tools>> {
+  BackgroundColor #E0F2E9
+  BorderColor $TOOLS
+  FontColor $INK
+}
+
+skinparam artifact<<data>> {
+  BackgroundColor #F3F4F6
+  BorderColor $DATA
+  FontColor $INK
+}
+
+skinparam note {
+  BackgroundColor $NOTE_BG
+  BorderColor $NOTE_BR
+  FontColor $INK
+}
+
+' =============================================================================
+' Configuration
+' =============================================================================
+component "Shell / make / scripts\ninvoke mk_* binaries" as USER <<cfg>>
+artifact "Workflow inputs\nmanifests / defs\nselection / cache / export args" as CFG <<cfg>>
+
+' =============================================================================
+' Write path
+' =============================================================================
+package "Write path" <<art>> {
+  component "mk_sample\nscan + assemble" as MK_SAMPLE <<art>>
+  component "mk_dataset" as MK_DATASET <<art>>
+  component "mk_eventlist\nuses ana::build_event_list(...)" as MK_EVENTLIST <<art>>
+  component "mk_dist\nuses syst::build_systematics_cache(...)" as MK_DIST <<art>>
+
+  MK_SAMPLE -down-> MK_DATASET : workflow
+  MK_DATASET -down-> MK_EVENTLIST : workflow
+  MK_EVENTLIST -down-> MK_DIST : optional
+}
+
+' =============================================================================
+' Persistent surfaces
+' =============================================================================
+package "Persistent surfaces" {
+  artifact "ShardIO\nscan state" as INPUT <<data>>
+  artifact "SampleIO\nsample container" as SAMPLE <<data>>
+  artifact "DatasetIO\nkeyed samples\n+ provenance" as DATASET <<data>>
+  artifact "EventListIO\nselected trees\n+ subruns\n+ weights" as EVENTLIST <<data>>
+  artifact "DistributionIO\ncached bins\n+ syst payloads" as DIST <<data>>
+
+  INPUT -right-> SAMPLE : assemble
+  SAMPLE -down-> DATASET
+  DATASET -down-> EVENTLIST
+  EVENTLIST -down-> DIST
+}
+
+' =============================================================================
+' Read side
+' =============================================================================
+package "Read side" <<art>> {
+  component "row-wise reads\nsnapshot::*\ndraw_event_display(...)\nevaluate(... direct)" as ROW_READ <<tools>>
+  component "cached reads\nmake_histogram(...)\nevaluate(... cached)" as BIN_READ <<tools>>
+  component "external fit handoff\nmk_collie native channels\nor mk_cov covariance views" as FIT <<art>>
+  artifact "fit outputs\nowned outside this repo" as REPORT <<data>>
+
+  ROW_READ -[hidden]down-> BIN_READ
+  BIN_READ -[hidden]down-> FIT
+  FIT -down-> REPORT : writes
+}
+
+' =============================================================================
+' Layout nudges
+' =============================================================================
+USER -right-> CFG : selects\nworkflow
+CFG -[hidden]down-> MK_SAMPLE
+MK_SAMPLE -[hidden]right-> INPUT
+INPUT -[hidden]right-> SAMPLE
+MK_DATASET -[hidden]right-> DATASET
+MK_EVENTLIST -[hidden]right-> EVENTLIST
+MK_DIST -[hidden]right-> DIST
+EVENTLIST -[hidden]right-> ROW_READ
+DIST -[hidden]right-> BIN_READ
+DIST -[hidden]right-> FIT
+
+' =============================================================================
+' Wiring
+' =============================================================================
+CFG ..> MK_SAMPLE : drives\nworkflow
+
+MK_SAMPLE --> SAMPLE : writes
+MK_DATASET --> DATASET : writes
+MK_EVENTLIST --> EVENTLIST : writes
+MK_DIST --> DIST : writes
+
+EVENTLIST --> ROW_READ : reads
+DIST --> BIN_READ : reads
+DIST --> FIT : reads
+
+@enduml
