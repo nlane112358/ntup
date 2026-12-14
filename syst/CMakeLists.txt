@@ -1,4 +1,5 @@
 set(AMARANTIN_SYST_SOURCES
+  AdaptiveBinning.cc
   Systematics.cc
   DetectorSystematics.cc
   ReweightFill.cc
@@ -6,6 +7,7 @@ set(AMARANTIN_SYST_SOURCES
 )
 
 set(AMARANTIN_SYST_PUBLIC_HEADERS
+  AdaptiveBinning.hh
   Systematics.hh
 )
 

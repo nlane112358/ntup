@@ -309,6 +309,30 @@ if(TARGET Syst)
       systematics_rigorous_check
     )
   endif()
+
+  add_executable(adaptive_binning_check adaptive_binning_check.cc)
+
+  target_link_libraries(adaptive_binning_check
+    PRIVATE
+      IO
+      Syst
+      amarantin_build_options
+  )
+
+  set_target_properties(adaptive_binning_check PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+  )
+
+  add_test(NAME adaptive_binning_check
+    COMMAND "${CMAKE_BINARY_DIR}/bin/adaptive_binning_check"
+  )
+
+  if(TARGET check)
+    add_dependencies(check
+      Syst
+      adaptive_binning_check
+    )
+  endif()
 endif()
 
 if(TARGET IO AND TARGET Ana AND TARGET Plot AND TARGET Syst AND TARGET mk_cov)
