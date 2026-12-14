@@ -1,0 +1,40 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Check shell scripts
+        run: |
+          bash -n tools/mklist.sh
+          bash -n tools/run-macro
+          bash -n tools/overnight-minimality-pass.sh
+
+      - name: Build Docker environment
+        run: docker build -t amarantin-dev .
+
+      - name: Configure, build, install, and smoke-check
+        run: |
+          docker run --rm \
+            -v "$PWD":/work \
+            -w /work \
+            amarantin-dev \
+            bash -euo pipefail -c '
+              cmake -S . -B /tmp/build -DCMAKE_BUILD_TYPE=Release
+              cmake --build /tmp/build --parallel
+              cmake --install /tmp/build --prefix /tmp/install
+              AMARANTIN_BUILD_DIR=/tmp/build bash tests/app_cli_help_runtime_check.sh
+            '
